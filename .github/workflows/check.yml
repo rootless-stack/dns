@@ -1,0 +1,58 @@
+# Installs the resolver the way README.md says (its ci:install block, run
+# as is) on a fresh runner, then checks what a host relies on: validated
+# answers, refused forgeries, the host's lookups going through unbound
+# rather than the network's resolver, and failover between the instances.
+name: check
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install as the README says
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq unbound dns-root-data dnsutils >/dev/null
+          sudo systemctl mask --now unbound.service unbound-resolvconf.service
+          sudo mkdir -p /opt/rootless-stack && sudo cp -r . /opt/rootless-stack/dns
+          # The block after <!-- ci:install -->, minus the clone (done above).
+          awk '/<!-- ci:install -->/{f=1; next} f && /^```sh$/{b=1; next} b && /^```$/{exit} b' README.md \
+            | grep -v '^git clone ' > install.sh
+          cat install.sh
+          sudo env K=/usr/share/dns/root.key bash -euo pipefail install.sh
+      - name: Check
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$*"; exit 1; }
+          for i in primary secondary; do
+            systemctl is-active --quiet rootless-dns@$i || fail "rootless-dns@$i is not running"
+          done
+          for a in 127.0.0.10 127.0.0.20; do
+            dig +dnssec ietf.org @$a | grep -q 'flags:.* ad' || fail "$a: no validated answer for ietf.org"
+            dig dnssec-failed.org @$a | grep -q 'status: SERVFAIL' || fail "$a: accepted a broken signature"
+          done
+          resolvectl status --no-pager | sed -n '/^Global/,/^$/p'
+          # Through resolved: only unbound refuses this; the runner's own
+          # (DHCP) resolver would answer it.
+          dig dnssec-failed.org @127.0.0.53 | grep -q 'status: SERVFAIL' \
+            || fail "host lookups bypass unbound (resolved also asks the link's resolver)"
+          sudo systemctl stop rootless-dns@primary
+          resolvectl query --cache=no ietf.org >/dev/null || fail "no failover to the secondary"
+          sudo systemctl start rootless-dns@primary
+          sudo systemctl kill -s KILL rootless-dns@secondary; sleep 5
+          systemctl is-active --quiet rootless-dns@secondary || fail "secondary not restarted after a crash"
+          sudo test -s /var/lib/unbound/rootless-dns.key || fail "trust anchor missing"
+          sudo journalctl -u 'rootless-dns@*' --no-pager -o cat | grep -iE 'error|fatal' && fail "errors in the log"
+          echo "all checks passed"

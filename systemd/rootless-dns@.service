@@ -1,0 +1,42 @@
+# Two instances, rootless-dns@primary (127.0.0.10) and
+# rootless-dns@secondary (127.0.0.20): independent processes and caches,
+# so one crashing or restarting never leaves the host without DNS.
+[Unit]
+Description=Validating DNS resolver (rootless-dns %i)
+Documentation=https://github.com/rootless-stack/dns
+After=network-online.target
+Wants=network-online.target
+# No Before=systemd-resolved.service: resolved starts early in boot and
+# network-online orders after it, so that line forms an ordering cycle,
+# and systemd breaks it by dropping resolved's start job.  resolved
+# retries a resolver that is not up yet on its own.
+
+[Service]
+Type=simple
+# The configuration lives under unbound's chroot (common.conf); the same
+# absolute path works before and after the chroot.
+ExecStartPre=/usr/sbin/unbound-checkconf /var/lib/unbound/etc/rootless-dns/%i.conf
+ExecStart=/usr/sbin/unbound -d -p -c /var/lib/unbound/etc/rootless-dns/%i.conf
+Restart=always
+RestartSec=2s
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+# The trust anchor is rewritten on a rollover.
+ReadWritePaths=/var/lib/unbound
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+# Bind 53, chroot, drop to the unbound user; nothing else.
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_SYS_CHROOT CAP_DAC_READ_SEARCH
+
+[Install]
+WantedBy=multi-user.target
