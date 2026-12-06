@@ -27,14 +27,22 @@ ProtectHome=true
 ReadWritePaths=/var/lib/unbound
 PrivateTmp=true
 PrivateDevices=true
+ProtectClock=true
+ProtectHostname=true
 ProtectKernelTunables=true
 ProtectKernelModules=true
+ProtectKernelLogs=true
 ProtectControlGroups=true
+# unbound and unbound-checkconf call getifaddrs() (NETLINK_ROUTE) to
+# resolve configured interface addresses.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
 RestrictRealtime=true
 RestrictNamespaces=true
+RestrictSUIDSGID=true
 LockPersonality=true
 MemoryDenyWriteExecute=true
 SystemCallArchitectures=native
+SystemCallFilter=@system-service chroot
 # Bind 53, chroot, drop to the unbound user; nothing else.
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE CAP_SETUID CAP_SETGID CAP_SYS_CHROOT CAP_DAC_READ_SEARCH
 
